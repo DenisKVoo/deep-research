@@ -41,30 +41,93 @@ def _termeni_cheie(interogare: str, cati: int = 3) -> str:
     return " ".join(cuvinte[:cati]) or interogare
 
 
-# Site-urile Stack Exchange, grupate pe domeniu. Nu le putem interoga pe toate
-# (o cerere fiecare), deci alegem dupa cuvintele din intrebare si cadem pe cele
-# generale cand nu se potriveste nimic.
+# Stack Exchange are 184 de site-uri. Nu le putem interoga pe toate (o cerere
+# fiecare, si o limita zilnica), deci alegem 3-4 dupa subiect. Cheia nu e sa
+# intrebi in mai multe locuri, ci in locurile potrivite: o intrebare de
+# nutritie pusa pe stackoverflow intoarce zero.
+#
+# Identificatorii sunt cei reali din /2.3/sites — verificati. Atentie:
+# `health` NU exista (site inchis), corect e `medicalsciences`.
 _SITE_DUPA_DOMENIU = {
-    ("health", "medic", "diet", "fasting", "nutrition", "food", "sleep",
-     "exercise", "fitness", "muscle", "weight"): ["fitness", "health", "biology", "skeptics"],
-    ("trading", "stock", "option", "portfolio", "finance", "invest",
-     "market", "risk"): ["quant", "money", "economics"],
-    ("code", "python", "javascript", "api", "bug", "programming", "software",
-     "docker", "database", "server"): ["stackoverflow", "superuser", "serverfault"],
-    ("data", "model", "statistic", "regression", "neural", "learning",
-     "probability"): ["stats", "datascience", "ai"],
-    ("physics", "quantum", "chemistry", "math", "equation"): ["physics", "chemistry", "math"],
+    ("nutrition", "diet", "fasting", "calorie", "protein", "supplement",
+     "vitamin", "creatine", "carb", "keto"): ["fitness", "medicalsciences", "skeptics", "biology"],
+    ("exercise", "workout", "muscle", "training", "strength", "cardio",
+     "running", "weight"): ["fitness", "medicalsciences", "sports", "skeptics"],
+    ("medic", "disease", "symptom", "drug", "dose", "therapy", "clinical",
+     "patient", "cancer", "diabet", "hormone", "sleep"): ["medicalsciences", "biology", "skeptics", "chemistry"],
+    # "memory" singur ar prinde si "memory limits" din kubernetes — cuvintele
+    # ambigue trebuie legate de context, nu lasate sa potriveasca orice.
+    ("brain", "cognitive", "cognition", "psycholog", "anxiety", "depress",
+     "behaviour", "behavioral", "working memory", "memory recall",
+     "attention span", "mental health"): ["psychology", "medicalsciences", "skeptics", "biology"],
+    ("trading", "stock", "option", "portfolio", "invest", "market",
+     "volatility", "hedge", "arbitrage"): ["quant", "money", "economics"],
+    ("tax", "salary", "mortgage", "loan", "budget", "insurance",
+     "retirement", "saving"): ["money", "economics", "law"],
+    ("bitcoin", "ethereum", "blockchain", "defi", "wallet", "token"): ["bitcoin", "ethereum", "crypto", "money"],
+    ("python", "javascript", "java", "rust", "golang", "code", "bug",
+     "programming", "compiler", "api", "framework"): ["stackoverflow", "softwareengineering", "codereview"],
+    ("docker", "kubernetes", "container", "server", "deploy", "linux",
+     "nginx", "devops", "ci/cd", "cloud", "pod ", "cluster",
+     "memory limit"): ["devops", "serverfault", "unix", "superuser"],
+    ("database", "sql", "postgres", "mysql", "query", "index"): ["dba", "stackoverflow", "softwareengineering"],
+    ("security", "encryption", "vulnerab", "auth", "password", "attack"): ["security", "crypto", "networkengineering"],
+    ("neural", "machine learning", "model", "training data", "llm",
+     "transformer", "embedding"): ["ai", "datascience", "stats"],
+    ("statistic", "regression", "probability", "bayesian", "sample",
+     "significance", "correlation"): ["stats", "datascience", "math"],
+    ("physics", "quantum", "relativity", "particle", "thermodynam"): ["physics", "astronomy", "engineering"],
+    ("chemistry", "molecule", "reaction", "compound", "acid"): ["chemistry", "biology", "engineering"],
+    ("math", "equation", "theorem", "algebra", "calculus", "geometry"): ["math", "stats", "cstheory"],
+    ("gene", "protein", "cell", "dna", "evolution", "bacteria", "species"): ["biology", "bioinformatics", "chemistry"],
+    ("law", "legal", "contract", "copyright", "liability", "court"): ["law", "politics", "workplace"],
+    ("cook", "recipe", "bake", "baking", "bread", "dough", "sourdough",
+     "ferment", "yeast", "kitchen", "flavor", "roast", "sauce",
+     "coffee", "brew"): ["cooking", "coffee", "vegetarianism"],
+    ("garden", "plant", "soil", "seed", "compost", "prune", "tomato",
+     "blight", "fertiliz", "pest", "harvest", "weed"): ["gardening", "biology", "outdoors"],
+    ("car", "engine", "vehicle", "brake", "tire"): ["mechanics", "engineering", "electronics"],
+    ("house", "repair", "plumb", "electrical wiring", "renovation",
+     "insulation"): ["diy", "engineering", "mechanics"],
+    ("travel", "visa", "flight", "passport", "border"): ["travel", "outdoors", "law"],
+    ("child", "parent", "baby", "toddler", "school"): ["parenting", "medicalsciences", "psychology"],
+    ("job", "career", "manager", "interview", "colleague", "workplace"): ["workplace", "academia", "pm"],
+    ("research paper", "phd", "thesis", "peer review", "citation",
+     "academic"): ["academia", "skeptics", "stats"],
+    ("language", "grammar", "word", "etymolog", "translat"): ["english", "linguistics", "literature"],
+    ("history", "ancient", "war", "century", "empire"): ["history", "politics", "literature"],
+    ("arduino", "raspberry", "circuit", "sensor", "microcontroller",
+     "soldering"): ["arduino", "raspberrypi", "electronics", "engineering"],
+    ("climate", "weather", "earthquake", "geolog", "ocean"): ["earthscience", "space", "physics"],
+    ("music", "guitar", "chord", "audio", "recording", "mixing"): ["music", "sound", "video"],
+    ("game", "unity", "godot", "shader", "level design"): ["gamedev", "gaming", "stackoverflow"],
 }
+
+# Cand nu recunoastem domeniul: skeptics verifica afirmatii de orice fel,
+# stackoverflow si stats acopera cele mai multe intrebari tehnice.
 _SITE_GENERALE = ["skeptics", "stackoverflow", "stats"]
 
 
-def _site_potrivite(interogare: str) -> list:
+def _site_potrivite(interogare: str, maxim: int = 4) -> list:
+    """Site-urile cele mai probabile pentru subiect.
+
+    Domeniile se pot suprapune (o intrebare despre creatina atinge si
+    nutritie, si medicina), deci numaram cate cuvinte cheie potriveste fiecare
+    domeniu si luam site-urile in ordinea aia.
+    """
     jos = interogare.lower()
-    alese = []
-    for cuvinte, site in _SITE_DUPA_DOMENIU.items():
-        if any(c in jos for c in cuvinte):
-            alese += site
-    return (alese or _SITE_GENERALE)[:4]
+    scor = {}
+    for cuvinte, site_uri in _SITE_DUPA_DOMENIU.items():
+        potriviri = sum(1 for c in cuvinte if c in jos)
+        if not potriviri:
+            continue
+        for pozitie, site in enumerate(site_uri):
+            # Primul site din grup e cel mai relevant pentru acel domeniu.
+            scor[site] = scor.get(site, 0) + potriviri * (len(site_uri) - pozitie)
+
+    if not scor:
+        return _SITE_GENERALE[:maxim]
+    return sorted(scor, key=scor.get, reverse=True)[:maxim]
 
 
 def _stackexchange(interogare: str, limita: int) -> list:
