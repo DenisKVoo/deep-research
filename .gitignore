@@ -1,0 +1,19 @@
+# Chei API — NICIODATA in repo public
+chei/
+*.key
+.env
+
+# Baze de date cu cercetari (pot contine orice ai cautat)
+*.db
+*.db-journal
+
+# Artefacte de compilare (~85 MB, se refac cu build.bat)
+build/
+dist/
+*.spec
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
