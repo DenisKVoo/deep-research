@@ -24,6 +24,15 @@ _STOP = {
     "the", "and", "for", "with", "how", "what", "why", "does", "are", "is",
     "of", "in", "on", "to", "a", "an", "best", "good", "using", "based",
     "effects", "effect", "impact", "study", "research", "analysis", "review",
+    # Cuvinte procedurale: lungi, deci par importante, dar nu ingusteaza
+    # nimic. "sourdough starter troubleshooting" nu potrivea nicio intrebare
+    # de pe cooking, desi "sourdough starter" potriveste zeci.
+    "troubleshooting", "troubleshoot", "guide", "tips", "tricks", "problem",
+    "problems", "issue", "issues", "help", "advice", "tutorial", "beginner",
+    "explained", "understanding", "introduction", "overview", "comparison",
+    "difference", "between", "improve", "improving", "optimize", "optimizing",
+    "recommendations", "recommended", "common", "typical", "practical",
+    "approach", "approaches", "working", "properly", "correctly",
 }
 
 

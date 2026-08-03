@@ -28,6 +28,7 @@ import re
 import config
 import db
 import modele
+import rigoare
 import surse
 from surse.baza import descarca
 
@@ -120,6 +121,31 @@ def _spune(jurnal, mesaj: str):
     (jurnal or print)(mesaj)
 
 
+# Cuvinte prea generale ca sa identifice un domeniu — nu merita ancorate.
+_PREA_GENERAL = {
+    "the", "and", "for", "with", "how", "what", "why", "does", "are", "is",
+    "of", "in", "on", "to", "a", "an", "strategy", "strategies", "best",
+    "good", "using", "based", "cum", "care", "sunt", "pentru", "chiar",
+    "ajuta", "la", "si", "de", "un", "o", "ce", "mai",
+}
+
+
+def _ancoreaza(intrebare: str, subiect: str) -> str:
+    """Adauga in interogare termenii care definesc subiectul, daca lipsesc.
+
+    Modelul formuleaza uneori sub-intrebari corecte dar orfane ("How do fees
+    impact profitability?"). Cautate asa, aduc surse despre orice domeniu.
+    Ancora pastreaza domeniul fara sa rescrie intrebarea.
+    """
+    cuvinte_intrebare = set(re.findall(r"[a-zA-Z0-9]+", intrebare.lower()))
+    lipsa = [c for c in re.findall(r"[a-zA-Z0-9]+", subiect.lower())
+             if len(c) > 3 and c not in _PREA_GENERAL
+             and c not in cuvinte_intrebare]
+    if not lipsa:
+        return intrebare
+    return f"{intrebare} {' '.join(lipsa[:3])}"
+
+
 def descompune(subiect: str, cate: int = None) -> dict:
     """Subiect (posibil vag) -> intrebari specifice, cautabile."""
     cate = cate or config.SUBINTREBARI
@@ -198,13 +224,21 @@ def triaza(intrebare: str, documente: list, pastreaza: int, subiect: str = "") -
     return [d for d in ordonate if d.scor_triaj >= PRAG_TRIAJ][:pastreaza]
 
 
-def extrage(intrebare: str, d: db.Document, max_afirmatii: int = 5) -> list:
-    """Afirmatii dintr-un document, cu dovada si sursa."""
+def extrage(intrebare: str, d: db.Document, max_afirmatii: int = 5,
+            riguros: bool = False) -> list:
+    """Afirmatii dintr-un document, cu dovada si sursa.
+
+    `riguros` schimba promptul pe cel de trading: cere parametri numerici,
+    respinge afirmatiile vagi, si ignora complet promisiunile de castig
+    garantat. Se activeaza pe subiectele unde o afirmatie netestata te costa
+    bani.
+    """
     text = d.continut or d.rezumat
     if len(text.strip()) < 200:
         return []
 
-    system = PROMPT_EXTRAGERE.replace("{max_afirmatii}", str(max_afirmatii))
+    sablon = rigoare.PROMPT_TRADING if riguros else PROMPT_EXTRAGERE
+    system = sablon.replace("{max_afirmatii}", str(max_afirmatii))
     continut = (f"Intrebare: {intrebare}\n\n"
                 f"SURSA: {d.titlu}\nURL: {d.url}\nTIP: {d.tip_sursa}\n\n"
                 f"DOCUMENT:\n{text}")
@@ -267,7 +301,36 @@ def coroboreaza(rezultate: list) -> list:
             r.incredere = "confirmata"
         elif r.coroborari >= 2 and r.incredere == "nesigura":
             r.incredere = "probabila"
-    return rezultate
+
+    return _elimina_duplicate(rezultate)
+
+
+def _elimina_duplicate(rezultate: list, prag: float = 0.62) -> list:
+    """Scoate reformularile aceleiasi afirmatii DIN ACEEASI sursa.
+
+    Modelul scoate uneori aceeasi regula in cinci variante ("intra long cand
+    mispricing < -2SD", "vinde cand mispricing > 2SD", "intra long cand
+    mispricing e negativ"...). Toate cu aceeasi dovada, toate din acelasi
+    document. Ocupa locurile si fac lista de necitit.
+
+    Din surse diferite NU se elimina: acolo repetarea e coroborare, nu zgomot.
+    """
+    pastrate = []
+    for r in rezultate:
+        cuvinte = _cuvinte_cheie(r.afirmatie)
+        duplicat = False
+        for p in pastrate:
+            if p.url != r.url:
+                continue
+            alte = _cuvinte_cheie(p.afirmatie)
+            if not cuvinte or not alte:
+                continue
+            if len(cuvinte & alte) / max(len(cuvinte | alte), 1) > prag:
+                duplicat = True
+                break
+        if not duplicat:
+            pastrate.append(r)
+    return pastrate
 
 
 def sintetizeaza(subiect: str, rezultate: list) -> str:
@@ -291,7 +354,14 @@ def ruleaza(subiect: str, surse_alese: list = None, runde: int = None,
     runde = runde or config.RUNDE
     con = db.conectare()
 
+    # Pe subiecte unde o afirmatie netestata te costa bani (trading, in primul
+    # rand), cerem dovezi masurabile si aruncam sursele care nu le au.
+    riguros = rigoare.se_aplica(subiect)
+
     _spune(jurnal, f"Subiect: {subiect}")
+    if riguros:
+        _spune(jurnal, "Mod riguros: cer parametri numerici si dovada de test. "
+                       "Sursele fara cifre sunt respinse.")
     _spune(jurnal, "\n[1/5] Descompun subiectul in intrebari specifice...")
     plan = descompune(subiect)
     intrebari = plan["intrebari"]
@@ -313,13 +383,38 @@ def ruleaza(subiect: str, surse_alese: list = None, runde: int = None,
 
         for i, intrebare in enumerate(intrebari, 1):
             _spune(jurnal, f"\n[2/5] Caut ({i}/{len(intrebari)}): {intrebare}")
-            gasite = surse.cauta(intrebare, surse_alese,
+            # Ancoram subiectul in interogare, indiferent cum a formulat
+            # modelul sub-intrebarea. Fara asta, una generica ("Can market
+            # inefficiencies be exploited?") aduce lucrari despre arbitraj la
+            # pariuri sportive si loterie, corecte pentru intrebarea pusa dar
+            # complet pe langa subiect.
+            gasite = surse.cauta(_ancoreaza(intrebare, subiect), surse_alese,
                                  config.SURSE_PE_INTREBARE, jurnal)
             gasite = [d for d in gasite if d.url and d.url not in vazute]
             for d in gasite:
                 vazute.add(d.url)
             if not gasite:
                 continue
+
+            if riguros:
+                # Filtru ieftin, inaintea modelului: o sursa care nu pomeneste
+                # nicio cifra, nicio perioada de test si niciun indicator nu
+                # are ce sa dea. Prinde si reclamele la grupuri de semnale.
+                inainte = len(gasite)
+                pastrate = []
+                for d in gasite:
+                    text = f"{d.titlu} {d.rezumat}"
+                    s, motive = (rigoare.scor_depozit(d.meta, text)
+                                 if d.tip_sursa == "cod" else rigoare.scor(text))
+                    d.motiv_triaj = ", ".join(motive)
+                    if s >= rigoare.PRAG or d.tip_sursa == "lucrare":
+                        pastrate.append(d)
+                gasite = pastrate
+                if inainte > len(gasite):
+                    _spune(jurnal, f"      filtru rigoare: {inainte} -> {len(gasite)} "
+                                   "(restul, fara cifre sau netestate)")
+                if not gasite:
+                    continue
 
             _spune(jurnal, f"[3/5] Triez {len(gasite)} surse (model rapid)...")
             alese = triaza(intrebare, gasite,
@@ -344,7 +439,7 @@ def ruleaza(subiect: str, surse_alese: list = None, runde: int = None,
                 else:
                     descarca(d)
                     db.salveaza_document(con, d)
-                rezultate = extrage(intrebare, d)
+                rezultate = extrage(intrebare, d, riguros=riguros)
                 if rezultate:
                     _spune(jurnal, f"      {len(rezultate)} afirmatii "
                                    f"<- {d.titlu[:52]}")

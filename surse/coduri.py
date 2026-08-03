@@ -80,4 +80,17 @@ def cauta(interogare: str, limita: int = 8) -> list:
             gasite += functie(interogare, max(limita // 2, 3))
         except Exception:  # noqa: BLE001
             continue
+
+    # README-ul, nu descrierea. Un depozit se prezinta cu o linie ("Trading bot
+    # for crypto"), dar rezultatele backtestului, parametrii si perioada de
+    # test sunt in README. Fara el, filtrul de rigoare respinge exact
+    # depozitele bune — n-are unde vedea cifrele.
+    for d in gasite:
+        depozit = d.meta.get("readme")
+        if not depozit or d.rezumat and len(d.rezumat) > 1500:
+            continue
+        text = readme(depozit)
+        if text:
+            d.continut = text[:40000]
+            d.rezumat = curata(f"{d.rezumat} {text}", 1500)
     return gasite
