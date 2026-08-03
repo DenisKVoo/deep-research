@@ -118,6 +118,18 @@ def _cere(rol: str, preferat: str, system: str, user: str,
                 alegeri = r.json().get("choices") or []
                 return (alegeri[0].get("message") or {}).get("content", "") if alegeri else ""
 
+            # 413 = cererea depaseste limita de marime a modelului. Nu e o
+            # problema de cota: acelasi model reuseste cu text mai scurt.
+            # Injumatatim si reincercam, in loc sa renuntam la model.
+            if r.status_code == 413:
+                ultima = f"HTTP 413 (text prea mare) pe {model}"
+                taiat = len(payload["messages"][1]["content"]) // 2
+                if taiat < 800:
+                    break
+                payload["messages"][1]["content"] = \
+                    payload["messages"][1]["content"][:taiat]
+                continue
+
             if r.status_code != 429:
                 ultima = f"HTTP {r.status_code}: {r.text[:120]}"
                 break

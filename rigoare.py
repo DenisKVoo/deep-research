@@ -115,13 +115,25 @@ def scor_depozit(meta: dict, text: str) -> tuple:
         motive.append(f"{stele} stele")
     elif stele >= 5:
         total += 0.5
-    else:
+    elif not motive:
+        # Zero stele SI nicio dovada in text — nimeni nu l-a verificat si nici
+        # autorul nu arata ca ar fi testat ceva.
         total -= 1.0
         motive.append("neverificat de nimeni")
+    # Zero stele DAR cu dovezi in README: nu penalizam. Stelele masoara
+    # popularitatea, nu corectitudinea. Un depozit nou cu backtest documentat
+    # e mai util decat unul vechi si popular fara niciun numar — si exact
+    # depozitele proaspete contin strategiile care nu s-au tocit inca.
     return round(total, 2), motive
 
 
-PRAG = 3.0   # sub atat, sursa nu merita citita cand cauti ceva testabil
+# Sub atat, sursa nu merita citita cand cauti ceva testabil.
+# Calibrat pe rulari reale: la 3.0 filtrul arunca 50-60% si raman prea putine
+# strategii pe rulare. La 2.0 trec si sursele cu un singur semn de rigoare
+# (doar parametri, sau doar o perioada de test) — mai mult volum, iar
+# `incredere` ramane sa spuna cat de testata e fiecare. Steagurile rosii scad
+# 4.0 fiecare, deci reclamele la semnale raman departe de prag oricum.
+PRAG = 2.0
 
 
 PROMPT_TRADING = """Esti un cercetator de strategii de trading, extrem de riguros.
